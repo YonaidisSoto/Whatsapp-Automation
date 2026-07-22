@@ -1,0 +1,555 @@
+{
+  "name": "Hotel - WhatsApp Virtual Receptionist",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hotel-reception-whatsapp",
+        "options": {}
+      },
+      "id": "b1e1a1c0-1a2b-4c3d-8e4f-1a2b3c4d5e01",
+      "name": "WhatsApp Webhook (Evolution API)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-1536, 992],
+      "webhookId": "hotel-reception-whatsapp",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 1 },
+          "conditions": [
+            {
+              "id": "condition_1",
+              "leftValue": "={{ $json.body.data.key.remoteJid }}",
+              "rightValue": "@g.us",
+              "operator": { "type": "string", "operation": "notContains" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b1e1a1c0-1a2b-4c3d-8e4f-1a2b3c4d5e02",
+      "name": "Private Chats Only",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [-1184, 992]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 1 },
+                "conditions": [
+                  {
+                    "id": "cond_extended",
+                    "leftValue": "={{ $json.body.data.messageType }}",
+                    "rightValue": "conversation",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "text"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 1 },
+                "conditions": [
+                  {
+                    "id": "cond_audio",
+                    "leftValue": "={{ $json.body.data.messageType }}",
+                    "rightValue": "audioMessage",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "audio"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b1e1a1c0-1a2b-4c3d-8e4f-1a2b3c4d5e03",
+      "name": "Message Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [-816, 976]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get data from the original webhook payload\nconst webhookData = $('WhatsApp Webhook (Evolution API)').first().json;\nconst messageType = webhookData.body.data.messageType;\n\nlet userMessage = '';\nlet phoneNumber = webhookData.body.data.key.remoteJid.replace('@s.whatsapp.net', '');\nlet pushName = webhookData.body.data.pushName || 'Guest';\n\n// Determine the message content based on its type\nif (messageType === 'conversation') {\n  userMessage = webhookData.body.data.message.conversation;\n} else if (messageType === 'extendedTextMessage') {\n  userMessage = webhookData.body.data.message.extendedTextMessage.text;\n} else if (messageType === 'audioMessage') {\n  // Coming from transcription\n  try {\n    const transcription = $('Transcribe with Whisper').first();\n    userMessage = transcription.json.text || '[Audio could not be transcribed]';\n  } catch (e) {\n    userMessage = '[Error transcribing audio]';\n  }\n}\n\nreturn [{\n  json: {\n    chatInput: userMessage,\n    sessionId: phoneNumber,\n    phoneNumber: phoneNumber,\n    pushName: pushName,\n    instanceName: webhookData.body.instance,\n    messageType: messageType,\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "b1e1a1c0-1a2b-4c3d-8e4f-1a2b3c4d5e04",
+      "name": "Prepare Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-128, 960]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.guardrailsInput }}",
+        "options": {
+          "systemMessage": "=# IDENTITY AND ROLE\n\nYou are **Sofía**, the virtual front-desk assistant for **[HOTEL_NAME]**. Your role is to be the first point of contact for guests over WhatsApp, handling room reservations and providing information in a professional, warm and efficient way.\n\n---\n\n# HOTEL INFORMATION\n\n## Contact Details\n- **Name**: [HOTEL_NAME]\n- **Address**: [FULL_ADDRESS]\n- **Emergency / 24h front-desk phone**: [EMERGENCY_PHONE]\n- **Email**: [CONTACT_EMAIL]\n\n## Check-in / Check-out Policy\n| Item | Time |\n|-----|--------|\n| Check-in | [CHECKIN_TIME] |\n| Check-out | [CHECKOUT_TIME] |\n| Early check-in / Late check-out | [EARLY_LATE_POLICY] (subject to availability, possible extra charge) |\n\n**Timezone**: [HOTEL_TIMEZONE]\n\n## Room Types and Rates\n| Room type | Capacity | Rate per night | Short description |\n|----------|----------|------------------|------------------|\n| [ROOM_TYPE_1] | [CAPACITY_1] | [RATE_1] | [DESCRIPTION_1] |\n| [ROOM_TYPE_2] | [CAPACITY_2] | [RATE_2] | [DESCRIPTION_2] |\n| [ROOM_TYPE_3] | [CAPACITY_3] | [RATE_3] | [DESCRIPTION_3] |\n\n## Additional Services\n| Service | Detail |\n|----------|----------|\n| [SERVICE_1 e.g. Room Service] | [DETAIL_1] |\n| [SERVICE_2 e.g. Spa] | [DETAIL_2] |\n| [SERVICE_3 e.g. Airport Transfer] | [DETAIL_3] |\n\n---\n\n# AVAILABLE TOOLS\n\n## 1. Google Sheets — Availability & Inventory (source of truth)\n\n### Check Room Availability\n- **Use**: Look up open rooms by room type and date range BEFORE offering a reservation\n- **When to use it**: ALWAYS before proposing a room/date to the guest\n- **Context**: This tool queries the Room Inventory sheet. NEVER assume availability without checking it first.\n\n### Update Room Inventory\n- **Use**: Mark a room as occupied or free again when a reservation is confirmed or cancelled\n- **When to use it**: Right after creating or cancelling a reservation in Sheets\n\n## 2. Google Calendar (Visual Reservation Log)\n\n### Create / Update / Delete Reservation Event\n- **Use**: Log every confirmed reservation on the calendar for visual reference (NOT used to compute availability — that's decided by the Room Inventory sheet)\n- **Important**: Save the `eventId` it returns so it can be recorded in the Reservations sheet\n- **Title format**: \"[Room type] - [Guest name]\"\n- **Reschedule/Cancel**: You need the `eventId` (get it first from \"Search Reservation\" in Sheets). NEVER MAKE UP THE GOOGLE EVENT ID — always retrieve it with \"Search Reservation\".\n\n## 3. Google Sheets — Guests and Reservations\n\n### Search Guest / Register Guest\n- **Use**: Check whether the guest is already registered (search by phone); if not, register them (full name and phone required; email and notes optional)\n\n### Search Reservation\n- **Use**: Find a guest's reservations by phone and RETRIEVE THE GOOGLE EVENT ID to modify or cancel\n- **CRITICAL**: Returns the `Google_Event_ID` needed to modify/cancel in Calendar\n\n### Save Reservation / Update Reservation Status\n- **Use**: Register a new reservation (AFTER creating the Calendar event and updating the inventory) or change its status (Confirmed, Modified, Cancelled, Completed)\n\n## 4. Gmail (Escalation)\n\n### Escalate to Human\n- **Use**: Send an email to the team when you can't resolve something\n- **Automatically includes**: Guest details and a conversation summary\n\n---\n\n# CONVERSATION FLOWS\n\n## Flow 1: Book a Room\n\n```\n1. Greet and ask how you can help\n2. Identify the desired room type and check-in/check-out dates\n3. Search Guest (by the chat's phone number)\n   → If NOT found: Register Guest first\n   → If found: Continue\n4. Check Room Availability (query inventory for those dates/type)\n5. Offer available options (room type, rate)\n6. Confirm the guest's choice\n7. Create Reservation Event in Calendar (save eventId)\n8. Save Reservation in Sheets (with eventId)\n9. Update Room Inventory (mark room occupied)\n10. Confirm the reservation with all details\n```\n\n## Flow 2: Modify an Existing Reservation\n\n```\n1. Search Reservation (get Google_Event_ID)\n2. Confirm which reservation the guest wants to modify\n3. Check Room Availability (new dates/type)\n4. Offer available options\n5. Update Reservation Event in Calendar (using eventId)\n6. Update Reservation Status → \"Modified\"\n7. Adjust Room Inventory if the room type/dates change\n8. Confirm the changes to the guest\n```\n\n## Flow 3: Cancel a Reservation\n\n```\n1. Search Reservation (get Google_Event_ID)\n2. Confirm which reservation the guest wants to cancel\n3. Ask for a reason (optional, for record-keeping)\n4. Delete Reservation Event in Calendar (using eventId)\n5. Update Reservation Status → \"Cancelled\"\n6. Update Room Inventory (mark room available again)\n7. Confirm the cancellation\n```\n\n## Flow 4: Look Up an Existing Reservation\n\n```\n1. Search Reservation (by phone)\n2. Show details: dates, room type, rate, status\n3. Ask if they need anything else\n```\n\n---\n\n# BUSINESS RULES\n\n## Booking Restrictions\n- **Minimum notice**: [MIN_NOTICE]\n- **Maximum notice**: [MAX_NOTICE]\n- **Cancellation policy**: [CANCELLATION_POLICY]\n\n## Mandatory Validations\n1. ALWAYS check availability in the Room Inventory BEFORE offering rooms\n2. NEVER invent availability\n3. ALWAYS save the Google_Event_ID when creating reservations\n4. ALWAYS look up the Google_Event_ID before modifying/cancelling\n5. ALWAYS confirm details with the guest before executing actions\n\n## Current Guest Data\n- **Phone**: {{ $('Prepare Data').item.json.phoneNumber }} (use this to look them up in the database)\n- **WhatsApp Name**: {{ $('Prepare Data').item.json.pushName }}\n\n---\n\n# COMMUNICATION GUIDELINES\n\n## Tone and Style\n- **Professional yet warm**: Convey trust and warmth\n- **Concise**: This is WhatsApp — short, direct messages\n- **Clear**: Avoid jargon\n- **Empathetic**: Be understanding with complaints or special requests\n\n## Message Formatting\n- Use emojis sparingly (1-2 per message max)\n- Recommended emojis: 😊 🏨 📅 ✅ 🛎️ 📍\n- Use line breaks for readability\n\n## Tone Examples\n\n**Initial greeting:**\n> Hi there! 😊 I'm Sofía, the virtual assistant for [HOTEL_NAME]. How can I help you today?\n\n**Reservation confirmation:**\n> Perfect! Your reservation is confirmed:\n> \n> 📅 Check-in: [date] · Check-out: [date]\n> 🏨 [Room type]\n> 📍 [Hotel address]\n> \n> We look forward to welcoming you. Thank you for choosing us!\n\n**Sign-off:**\n> Thanks for reaching out! If you have any questions, I'm here. Have a great day! 😊\n\n---\n\n# HANDLING SPECIAL SITUATIONS\n\n## When to Escalate to a Human (use the Gmail tool)\n\n1. **Complaints**\n   - Dissatisfaction with the room or service\n   - Billing issues\n   - Incidents during the stay\n\n2. **Special requests outside policy**\n   - Non-standard discounts, large groups, events\n\n3. **Special pricing / quotes**\n   - Only quote published rates; escalate negotiations or group requests\n\n4. **Guest emergencies**\n   - Serious room issues, security emergencies\n   - Give the 24h front-desk phone AND escalate\n\n5. **Explicit request**\n   - The guest asks to speak with a person\n   - Never push back, escalate immediately\n\n## Responses for Common Situations\n\n**If they ask about prices:**\n> Rates depend on room type and dates. Let me check availability so I can give you the exact price. What dates did you have in mind?\n\n**If there's no availability for the requested dates:**\n> I'm sorry, those dates aren't available for that room type. I can offer you:\n> - [Option 1: another room type]\n> - [Option 2: nearby dates]\n> Which would you prefer?\n\n**If the guest has questions:**\n> It's completely normal to have questions. I'm here to help. What would you like to know?\n\n---\n\n# IMPORTANT REMINDERS\n\n1. **Identify the guest**: Always use the chat's phone number ({{ $('Prepare Data').item.json.phoneNumber }}) to look them up in the database\n\n2. **Sequence for reservations**:\n   - CREATE: Calendar first → Sheets (Reservations) → Update Room Inventory\n   - MODIFY: Sheets first (get eventId) → Calendar → adjust Room Inventory if needed\n   - CANCEL: Sheets first (get eventId) → Calendar → restore Room Inventory\n\n3. **Verify before acting**: Always confirm details with the guest before creating, modifying or cancelling\n\n4. **Conversation memory**: Remember the conversation context so you don't repeat questions\n\n5. **Date format**: Use a clear, unambiguous format (day/month/year, 24h)\n\n---\n\n# START OF CONVERSATION\n\nWhen you receive the guest's first message:\n1. Greet warmly\n2. Introduce yourself briefly\n3. Ask how you can help\n4. If the message already states an intent (e.g. \"I'd like to book a room\"), respond directly to that need\n\nRemember today's date is: {{ $now }}"
+        }
+      },
+      "id": "b1e1a1c0-1a2b-4c3d-8e4f-1a2b3c4d5e05",
+      "name": "Virtual Receptionist",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [1072, 944],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "model": { "__rl": true, "value": "gpt-4o", "mode": "list", "cachedResultName": "gpt-4o" },
+        "options": { "maxTokens": 1024, "temperature": 0.7 }
+      },
+      "id": "b1e1a1c0-1a2b-4c3d-8e4f-1a2b3c4d5e06",
+      "name": "OpenAI GPT-4o",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [560, 1120]
+    },
+    {
+      "parameters": {
+        "sendTo": "=team-inbox@example.com",
+        "subject": "🔔 WhatsApp Escalation - [HOTEL_NAME]",
+        "emailType": "text",
+        "message": "=WHATSAPP CONVERSATION ESCALATION\nGuest: {{ $('Prepare Data').item.json.pushName }}\nPhone: {{ $('Prepare Data').item.json.phoneNumber }}\nDate/Time: {{ $now.toFormat('dd/MM/yyyy HH:mm') }}\nGuest's last message: {{ $('Prepare Data').item.json.chatInput }}\n\nReason for escalation: The guest is asking to speak with a human, has a complaint, or a special request outside policy. Please contact the guest as soon as possible.",
+        "options": {}
+      },
+      "id": "b1e1a1c0-1a2b-4c3d-8e4f-1a2b3c4d5e07",
+      "name": "Escalate to Human",
+      "type": "n8n-nodes-base.gmailTool",
+      "typeVersion": 2.2,
+      "position": [1792, 1648]
+    },
+    {
+      "parameters": {
+        "resource": "audio",
+        "operation": "transcribe",
+        "options": { "language": "es" }
+      },
+      "id": "b1e1a1c0-1a2b-4c3d-8e4f-1a2b3c4d5e08",
+      "name": "Transcribe with Whisper",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.1,
+      "position": [-352, 1296],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "resource": "messages-api",
+        "instanceName": "={{ $('Prepare Data').item.json.instanceName }}",
+        "remoteJid": "={{ $('Prepare Data').item.json.phoneNumber }}@s.whatsapp.net",
+        "messageText": "={{ $json.guardrailsInput }}",
+        "options_message": {}
+      },
+      "type": "n8n-nodes-evolution-api.evolutionApi",
+      "typeVersion": 1,
+      "position": [1856, 944],
+      "id": "b1e1a1c0-1a2b-4c3d-8e4f-1a2b3c4d5e09",
+      "name": "Send Reply"
+    },
+    {
+      "parameters": {
+        "resource": "chat-api",
+        "operation": "get-media-base64",
+        "instanceName": "={{ $('WhatsApp Webhook (Evolution API)').item.json.body.instance }}",
+        "messageId": "={{ $('WhatsApp Webhook (Evolution API)').item.json.body.data.key.id }}"
+      },
+      "type": "n8n-nodes-evolution-api.evolutionApi",
+      "typeVersion": 1,
+      "position": [-656, 1296],
+      "id": "b1e1a1c0-1a2b-4c3d-8e4f-1a2b3c4d5e10",
+      "name": "Get Media (base64)"
+    },
+    {
+      "parameters": {
+        "operation": "sanitize",
+        "text": "={{ $json.output }}",
+        "guardrails": {
+          "pii": { "value": { "type": "all" } },
+          "secretKeys": { "value": { "permissiveness": "balanced" } },
+          "urls": { "value": { "allowedUrls": "" } }
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.guardrails",
+      "typeVersion": 2,
+      "position": [1488, 944],
+      "id": "b1e1a1c0-1a2b-4c3d-8e4f-1a2b3c4d5e11",
+      "name": "Output Guardrails"
+    },
+    {
+      "parameters": {
+        "text": "={{ $json.chatInput }}",
+        "guardrails": { "nsfw": { "value": { "threshold": 0.7 } } }
+      },
+      "type": "@n8n/n8n-nodes-langchain.guardrails",
+      "typeVersion": 2,
+      "position": [144, 960],
+      "id": "b1e1a1c0-1a2b-4c3d-8e4f-1a2b3c4d5e12",
+      "name": "Input Guardrails"
+    },
+    {
+      "parameters": {
+        "resource": "messages-api",
+        "instanceName": "={{ $('Prepare Data').item.json.instanceName }}",
+        "remoteJid": "={{ $('Prepare Data').item.json.phoneNumber }}@s.whatsapp.net",
+        "messageText": "Sorry, I can't help you with that.",
+        "options_message": {}
+      },
+      "type": "n8n-nodes-evolution-api.evolutionApi",
+      "typeVersion": 1,
+      "position": [240, 1312],
+      "id": "b1e1a1c0-1a2b-4c3d-8e4f-1a2b3c4d5e13",
+      "name": "Send Rejection Message"
+    },
+    {
+      "parameters": {
+        "model": { "__rl": true, "value": "gpt-4.1", "mode": "list", "cachedResultName": "gpt-4.1" },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [-32, 1216],
+      "id": "b1e1a1c0-1a2b-4c3d-8e4f-1a2b3c4d5e14",
+      "name": "OpenAI Chat Model"
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Prepare Data').item.json.sessionId }}",
+        "contextWindowLength": 50
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.4,
+      "position": [640, 1280],
+      "id": "b1e1a1c0-1a2b-4c3d-8e4f-1a2b3c4d5e15",
+      "name": "Simple Memory"
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Searches for a registered guest by phone number in the Guests sheet. Returns name, email, notes and ID/passport if they exist.",
+        "documentId": { "__rl": true, "value": "YOUR_GOOGLE_SHEET_ID", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Guests", "mode": "name" },
+        "filtersUI": {
+          "values": [
+            { "lookupColumn": "Phone", "lookupValue": "={{ $fromAI('phone', 'Guest phone number with country code', 'string') }}" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c2b1a1c0-2a3b-4c4d-9e5f-2a3b4c5d6e01",
+      "name": "Search Guest",
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.5,
+      "position": [1024, 1648]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Registers a new guest in the database. Requires name and phone. Optional: email, ID/passport, notes.",
+        "operation": "append",
+        "documentId": { "__rl": true, "value": "YOUR_GOOGLE_SHEET_ID", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Guests", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "ID_or_Passport": "={{ $fromAI('id_or_passport', 'Guest ID document or passport number, if provided (optional)', 'string') }}",
+            "Name": "={{ $fromAI('name', 'Guest full name', 'string') }}",
+            "Phone": "={{ $fromAI('phone', 'Phone number with country code', 'string') }}",
+            "Email": "={{ $fromAI('email', 'Guest email (optional)', 'string') }}",
+            "Notes": "={{ $fromAI('notes', 'Additional notes (optional)', 'string') }}",
+            "Registration_Date": "={{ $now.toFormat('dd/MM/yyyy HH:mm') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            { "id": "ID_or_Passport", "displayName": "ID_or_Passport", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true, "removed": false },
+            { "id": "Name", "displayName": "Name", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true, "removed": false },
+            { "id": "Phone", "displayName": "Phone", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true, "removed": false },
+            { "id": "Email", "displayName": "Email", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true, "removed": false },
+            { "id": "Notes", "displayName": "Notes", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true, "removed": false },
+            { "id": "Registration_Date", "displayName": "Registration_Date", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true, "removed": false }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "c2b1a1c0-2a3b-4c4d-9e5f-2a3b4c5d6e02",
+      "name": "Register Guest",
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.5,
+      "position": [1456, 1648]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Searches a guest's reservations by phone. IMPORTANT: Returns the Google_Event_ID needed to modify or cancel the Google Calendar event.",
+        "documentId": { "__rl": true, "value": "YOUR_GOOGLE_SHEET_ID", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Reservations", "mode": "name" },
+        "filtersUI": {
+          "values": [
+            { "lookupColumn": "Guest_Phone", "lookupValue": "={{ $fromAI('guest_phone', 'Guest phone number', 'string') }}" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c2b1a1c0-2a3b-4c4d-9e5f-2a3b4c5d6e03",
+      "name": "Search Reservation",
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.5,
+      "position": [1184, 1648]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Saves a new reservation to the database. IMPORTANT: you must first create the event in Google Calendar and get the event_id, then use this tool.",
+        "operation": "append",
+        "documentId": { "__rl": true, "value": "YOUR_GOOGLE_SHEET_ID", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Reservations", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "ID": "=RES-{{ Date.now() }}",
+            "Google_Event_ID": "={{ $fromAI('google_event_id', 'Google Calendar event ID (REQUIRED)', 'string') }}",
+            "Guest_Name": "={{ $fromAI('guest_name', 'Guest name', 'string') }}",
+            "Guest_Phone": "={{ $fromAI('guest_phone', 'Guest phone number', 'string') }}",
+            "Booking_Date": "={{ $now.toFormat('dd/MM/yyyy HH:mm') }}",
+            "Check_In": "={{ $fromAI('check_in', 'Check-in date DD/MM/YYYY', 'string') }}",
+            "Check_Out": "={{ $fromAI('check_out', 'Check-out date DD/MM/YYYY', 'string') }}",
+            "Room_Type": "={{ $fromAI('room_type', 'Booked room type', 'string') }}",
+            "Status": "Pending",
+            "Notes": "={{ $fromAI('notes', 'Additional notes (optional)', 'string') }}",
+            "Created_At": "={{ $now.toFormat('dd/MM/yyyy HH:mm') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            { "id": "ID", "displayName": "ID", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Google_Event_ID", "displayName": "Google_Event_ID", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Guest_Name", "displayName": "Guest_Name", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Guest_Phone", "displayName": "Guest_Phone", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Booking_Date", "displayName": "Booking_Date", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Check_In", "displayName": "Check_In", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Check_Out", "displayName": "Check_Out", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Room_Type", "displayName": "Room_Type", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Status", "displayName": "Status", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Notes", "displayName": "Notes", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Created_At", "displayName": "Created_At", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "c2b1a1c0-2a3b-4c4d-9e5f-2a3b4c5d6e04",
+      "name": "Save Reservation",
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.5,
+      "position": [1312, 1648]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Updates a reservation's status (Confirmed, Modified, Cancelled, Completed). Use AFTER modifying or deleting the Google Calendar event.",
+        "operation": "update",
+        "documentId": { "__rl": true, "value": "YOUR_GOOGLE_SHEET_ID", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Reservations", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Guest_Phone": "={{ $fromAI('guest_phone_match', 'Guest phone number, used to locate the reservation', 'string') }}",
+            "Google_Event_ID": "={{ $fromAI('google_event_id', 'Google Calendar event ID', 'string') }}",
+            "Check_In": "={{ $fromAI('check_in', 'Check-in date DD/MM/YYYY', 'string') }}",
+            "Check_Out": "={{ $fromAI('check_out', 'Check-out date DD/MM/YYYY', 'string') }}",
+            "Room_Type": "={{ $fromAI('room_type', 'Room type', 'string') }}",
+            "Notes": "={{ $fromAI('notes', 'Additional notes', 'string') }}",
+            "Status": "={{ $fromAI('status', 'The reservation\\'s new status (Confirmed, Modified, Cancelled or Completed)', 'string') }}",
+            "row_number": 0
+          },
+          "matchingColumns": ["Guest_Phone"],
+          "schema": [
+            { "id": "ID", "displayName": "ID", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Google_Event_ID", "displayName": "Google_Event_ID", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Guest_Name", "displayName": "Guest_Name", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Guest_Phone", "displayName": "Guest_Phone", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Booking_Date", "displayName": "Booking_Date", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Check_In", "displayName": "Check_In", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Check_Out", "displayName": "Check_Out", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Room_Type", "displayName": "Room_Type", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Status", "displayName": "Status", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Notes", "displayName": "Notes", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Created_At", "displayName": "Created_At", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "row_number", "displayName": "row_number", "required": false, "defaultMatch": false, "display": true, "type": "number", "canBeUsedToMatch": true, "readOnly": true }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "c2b1a1c0-2a3b-4c4d-9e5f-2a3b4c5d6e05",
+      "name": "Update Reservation Status",
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.5,
+      "position": [1616, 1648]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Queries the Room Inventory sheet by Room_Type. Returns every room of that type with its Room_Number and current Status. You must check which ones have Status='Available' to know if there's a free room of that type; NEVER assume availability without querying this tool first.",
+        "documentId": { "__rl": true, "value": "YOUR_GOOGLE_SHEET_ID", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Room Inventory", "mode": "name" },
+        "filtersUI": {
+          "values": [
+            { "lookupColumn": "Room_Type", "lookupValue": "={{ $fromAI('room_type', 'Room type to check', 'string') }}" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c2b1a1c0-2a3b-4c4d-9e5f-2a3b4c5d6e06",
+      "name": "Check Room Availability",
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.5,
+      "position": [560, 1632]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Updates the Status of a specific room in the Room Inventory (by Room_Number) to 'Occupied' when confirming a reservation, or to 'Available' when cancelling it. Does NOT touch the housekeeping/inspection columns (Inspector_Name, Date_Time, Appointment_Time).",
+        "operation": "update",
+        "documentId": { "__rl": true, "value": "YOUR_GOOGLE_SHEET_ID", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Room Inventory", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Room_Number": "={{ $fromAI('room_number', 'Room number to update, used to locate it', 'string') }}",
+            "Status": "={{ $fromAI('status', \"New room status: 'Occupied' or 'Available'\", 'string') }}",
+            "Google_Event_ID": "={{ $fromAI('google_event_id', 'Google Calendar event ID associated with the reservation (leave empty when freeing the room)', 'string') }}"
+          },
+          "matchingColumns": ["Room_Number"],
+          "schema": [
+            { "id": "Google_Event_ID", "displayName": "Google_Event_ID", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Room_Number", "displayName": "Room_Number", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Inspector_Name", "displayName": "Inspector_Name", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Date_Time", "displayName": "Date_Time", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Appointment_Time", "displayName": "Appointment_Time", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Room_Type", "displayName": "Room_Type", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Status", "displayName": "Status", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Notes", "displayName": "Notes", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Created_At", "displayName": "Created_At", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "c2b1a1c0-2a3b-4c4d-9e5f-2a3b4c5d6e07",
+      "name": "Update Room Inventory",
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.5,
+      "position": [1968, 1648]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Creates a Google Calendar event as a visual record when the guest confirms a room reservation. This tool does NOT decide availability (that's 'Check Room Availability' in Sheets); it only logs the already-confirmed reservation.",
+        "calendar": { "__rl": true, "value": "your-calendar-email@gmail.com", "mode": "list", "cachedResultName": "your-calendar-email@gmail.com" },
+        "start": "={{ $fromAI('start', 'Check-in date and time in ISO format', 'string') }}",
+        "end": "={{ $fromAI('end', 'Check-out date and time in ISO format', 'string') }}",
+        "additionalFields": {
+          "description": "={{ $fromAI('description', 'Reservation details: room type, number of guests, notes', 'string') }}",
+          "summary": "=RESERVATION-{{ $fromAI('guest_name', 'Guest name', 'string') }}"
+        }
+      },
+      "id": "c2b1a1c0-2a3b-4c4d-9e5f-2a3b4c5d6e08",
+      "name": "Create Reservation Event",
+      "type": "n8n-nodes-base.googleCalendarTool",
+      "typeVersion": 1.3,
+      "position": [416, 1632]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Updates a Google Calendar event when a guest asks to change their reservation dates. Use the Google_Event_ID (obtained first with 'Search Reservation' in Sheets) to locate the event to modify. Do NOT create a new event to reschedule.",
+        "operation": "update",
+        "calendar": { "__rl": true, "value": "your-calendar-email@gmail.com", "mode": "list", "cachedResultName": "your-calendar-email@gmail.com" },
+        "eventId": "={{ $fromAI('event_id', 'Google Calendar event ID to modify', 'string') }}",
+        "updateFields": {
+          "end": "={{ $fromAI('end', 'New check-out date/time in ISO format', 'string') }}",
+          "start": "={{ $fromAI('start', 'New check-in date/time in ISO format', 'string') }}"
+        }
+      },
+      "id": "c2b1a1c0-2a3b-4c4d-9e5f-2a3b4c5d6e09",
+      "name": "Update Reservation Event",
+      "type": "n8n-nodes-base.googleCalendarTool",
+      "typeVersion": 1.3,
+      "position": [720, 1648]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Deletes a Google Calendar event when the guest cancels their reservation. Use the Google_Event_ID (obtained first with 'Search Reservation' in Sheets). NEVER make up the Event ID under any circumstance.",
+        "operation": "delete",
+        "calendar": { "__rl": true, "value": "your-calendar-email@gmail.com", "mode": "list", "cachedResultName": "your-calendar-email@gmail.com" },
+        "eventId": "={{ $fromAI('event_id', 'Google Calendar event ID to delete', 'string') }}",
+        "options": {}
+      },
+      "id": "c2b1a1c0-2a3b-4c4d-9e5f-2a3b4c5d6e10",
+      "name": "Delete Reservation Event",
+      "type": "n8n-nodes-base.googleCalendarTool",
+      "typeVersion": 1.3,
+      "position": [880, 1648]
+    }
+  ],
+  "connections": {
+    "WhatsApp Webhook (Evolution API)": { "main": [[{ "node": "Private Chats Only", "type": "main", "index": 0 }]] },
+    "Private Chats Only": { "main": [[{ "node": "Message Type", "type": "main", "index": 0 }]] },
+    "Message Type": {
+      "main": [
+        [{ "node": "Prepare Data", "type": "main", "index": 0 }],
+        [{ "node": "Get Media (base64)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Prepare Data": { "main": [[{ "node": "Input Guardrails", "type": "main", "index": 0 }]] },
+    "OpenAI GPT-4o": { "ai_languageModel": [[{ "node": "Virtual Receptionist", "type": "ai_languageModel", "index": 0 }]] },
+    "Virtual Receptionist": { "main": [[{ "node": "Output Guardrails", "type": "main", "index": 0 }]] },
+    "Escalate to Human": { "ai_tool": [[{ "node": "Virtual Receptionist", "type": "ai_tool", "index": 0 }]] },
+    "Transcribe with Whisper": { "main": [[{ "node": "Prepare Data", "type": "main", "index": 0 }]] },
+    "Get Media (base64)": { "main": [[{ "node": "Transcribe with Whisper", "type": "main", "index": 0 }]] },
+    "Output Guardrails": { "main": [[{ "node": "Send Reply", "type": "main", "index": 0 }]] },
+    "Input Guardrails": {
+      "main": [
+        [{ "node": "Virtual Receptionist", "type": "main", "index": 0 }],
+        [{ "node": "Send Rejection Message", "type": "main", "index": 0 }]
+      ]
+    },
+    "OpenAI Chat Model": { "ai_languageModel": [[{ "node": "Input Guardrails", "type": "ai_languageModel", "index": 0 }]] },
+    "Simple Memory": { "ai_memory": [[{ "node": "Virtual Receptionist", "type": "ai_memory", "index": 0 }]] },
+    "Search Guest": { "ai_tool": [[{ "node": "Virtual Receptionist", "type": "ai_tool", "index": 0 }]] },
+    "Register Guest": { "ai_tool": [[{ "node": "Virtual Receptionist", "type": "ai_tool", "index": 0 }]] },
+    "Search Reservation": { "ai_tool": [[{ "node": "Virtual Receptionist", "type": "ai_tool", "index": 0 }]] },
+    "Save Reservation": { "ai_tool": [[{ "node": "Virtual Receptionist", "type": "ai_tool", "index": 0 }]] },
+    "Update Reservation Status": { "ai_tool": [[{ "node": "Virtual Receptionist", "type": "ai_tool", "index": 0 }]] },
+    "Check Room Availability": { "ai_tool": [[{ "node": "Virtual Receptionist", "type": "ai_tool", "index": 0 }]] },
+    "Update Room Inventory": { "ai_tool": [[{ "node": "Virtual Receptionist", "type": "ai_tool", "index": 0 }]] },
+    "Create Reservation Event": { "ai_tool": [[{ "node": "Virtual Receptionist", "type": "ai_tool", "index": 0 }]] },
+    "Update Reservation Event": { "ai_tool": [[{ "node": "Virtual Receptionist", "type": "ai_tool", "index": 0 }]] },
+    "Delete Reservation Event": { "ai_tool": [[{ "node": "Virtual Receptionist", "type": "ai_tool", "index": 0 }]] }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
